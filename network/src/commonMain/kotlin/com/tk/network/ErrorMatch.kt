@@ -1,7 +1,7 @@
 package com.tk.network
 
-/** Matches an error response. A null [code] matches any error code. */
-public data class ErrorMatch(
-    val status: Int,
-    val code: String? = null,
-)
+/** The outcome of an API call. Failures are returned, not thrown. */
+public sealed interface ApiResult<out T> {
+    public data class Success<T>(val data: T, val status: Int) : ApiResult<T>
+    public data class Failure(val error: ApiError) : ApiResult<Nothing>
+}
