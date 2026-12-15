@@ -26,3 +26,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
+
+include(":network")
