@@ -1,0 +1,48 @@
+*.iml
+.kotlin
+.gradle
+**/build/
+xcuserdata
+!src/**/build/
+local.properties
+.idea
+.DS_Store
+captures
+.externalNativeBuild
+.cxx
+*.xcodeproj/*
+!*.xcodeproj/project.pbxproj
+!*.xcodeproj/xcshareddata/
+!*.xcodeproj/project.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+**/xcshareddata/WorkspaceSettings.xcsettings
+node_modules/
+
+# Signing keys and secrets
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.p8
+*.mobileprovision
+.env
+.env.*
+!.env.example
+
+# App packages
+*.apk
+*.aab
+*.ipa
+
+# Xcode / Swift Package Manager / CocoaPods
+DerivedData/
+.build/
+.swiftpm/
+Pods/
+*.xcuserstate
+*.dSYM/
+*.dSYM.zip
+
+# Logs and crash dumps
+*.log
+*.hprof
