@@ -1,0 +1,13 @@
+[versions]
+agp = "9.3.1"
+android-compileSdk = "37"
+android-compileSdkMinor = "1"
+android-minSdk = "26"
+kotlin = "2.5.0"
+
+[libraries]
+kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+
+[plugins]
+androidMultiplatformLibrary = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
