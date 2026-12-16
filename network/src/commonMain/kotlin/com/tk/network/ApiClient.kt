@@ -2,9 +2,7 @@ package com.tk.network
 
 import com.tk.network.internal.ApiRequest
 import com.tk.network.internal.ApiResponse
-import com.tk.network.internal.Sender
 import com.tk.network.internal.SenderChain
-import com.tk.network.internal.TokenRefreshCoordinator
 import com.tk.network.internal.TokenResult
 import com.tk.network.internal.createHttpClient
 import com.tk.network.internal.createSenderChain
@@ -16,32 +14,40 @@ import kotlinx.serialization.serializer
 
 /** Makes API calls. Create one per backend and keep it for the life of the app. */
 public class ApiClient internal constructor(
-    private val sender: Sender,
+    private val chain: SenderChain,
     private val group: ApiGroup = ApiGroup.Default,
-    private val tokens: TokenRefreshCoordinator? = null,
 ) {
     public constructor(config: NetworkConfig) : this(config, createHttpClient(config))
 
     internal constructor(config: NetworkConfig, httpClient: HttpClient) :
             this(createSenderChain(config, httpClient))
 
-    private constructor(chain: SenderChain) : this(chain.sender, tokens = chain.tokens)
-
     /**
      * A view of this client for one set of APIs, with its own path, headers and retries.
      * It shares the connections and global settings. Groups don't nest.
      */
     public fun group(name: String, block: ApiGroupConfig.() -> Unit = {}): ApiClient =
-        ApiClient(sender, ApiGroupConfig().apply(block).build(name), tokens)
+        ApiClient(chain, ApiGroupConfig().apply(block).build(name))
 
     /**
      * Gets new tokens now, even if the current one is still valid. Joins a refresh that is already running.
      * Fails with [ApiError.SessionExpired] when signed out, or when the config has no token store.
      */
-    public suspend fun refreshToken(): ApiResult<Unit> = when (val result = tokens?.refreshNow()) {
+    public suspend fun refreshToken(): ApiResult<Unit> = when (val result = chain.tokens?.refreshNow()) {
         is TokenResult.Valid -> ApiResult.Success(Unit, 200)
         is TokenResult.Failed -> ApiResult.Failure(result.error)
         TokenResult.SignedOut, null -> ApiResult.Failure(ApiError.SessionExpired)
+    }
+
+    /**
+     * For logout, account deletion and link: refuses new calls that need a token, waits up to [timeoutMs]
+     * for the running ones marked `finishBeforeLogout`, then runs [block].
+     * Until [block] is done, only calls made with the client passed to it are let through.
+     */
+    public suspend fun <T> afterPendingCalls(timeoutMs: Long = 10_000, block: suspend (ApiClient) -> T): T {
+        val pendingCalls = chain.pendingCalls ?: return block(this)
+        val letThrough = ApiClient(SenderChain(pendingCalls.next, chain.tokens), group)
+        return pendingCalls.afterPendingCalls(timeoutMs) { block(letThrough) }
     }
 
     /** Null values in [query] are left out. Use `T = Unit` to ignore the response body. */
@@ -84,7 +90,7 @@ public class ApiClient internal constructor(
             return ApiResult.Failure(ApiError.Serialization(e))
         }
 
-        val response = sender.send(ApiRequest(method, path, query, jsonBody, group, options))
+        val response = chain.sender.send(ApiRequest(method, path, query, jsonBody, group, options))
         return response.error?.let { ApiResult.Failure(it) } ?: decode(response, responseType)
     }
 

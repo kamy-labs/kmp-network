@@ -12,8 +12,7 @@ internal class AuthSender(
     private val rules: AuthErrorRules,
 ) : Sender {
     override suspend fun send(request: ApiRequest): ApiResponse {
-        val needsToken = request.options.auth ?: request.group.auth
-        if (!needsToken) return next.send(request)
+        if (!request.needsToken) return next.send(request)
 
         val token = when (val result = validToken(request)) {
             is TokenResult.Valid -> result.accessToken

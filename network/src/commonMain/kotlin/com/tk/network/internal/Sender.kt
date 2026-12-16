@@ -22,6 +22,9 @@ internal class ApiRequest(
     /** The session this call belongs to. Set by [AuthSender] on the first try and kept for the next ones. */
     var generation: Long? = null
 
+    val needsToken: Boolean get() = options.auth ?: group.auth
+    val finishBeforeLogout: Boolean get() = options.finishBeforeLogout ?: group.finishBeforeLogout
+
     fun withAccessToken(token: String) =
         ApiRequest(method, path, query, jsonBody, group, options, accessToken = token)
 }

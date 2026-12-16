@@ -12,13 +12,23 @@ public class ApiGroupConfig internal constructor() {
     public var retry: RetryPolicy? = null
     /** Whether calls send the access token. Turn off for public APIs such as login. */
     public var auth: Boolean = true
+    /** Whether a logout waits for the calls of this group. Only for calls that must not be lost. */
+    public var finishBeforeLogout: Boolean = false
 
     internal fun build(name: String): ApiGroup {
         require(name.isNotBlank() && name != ApiGroup.DEFAULT_NAME) {
             "group: the name can't be blank or \"${ApiGroup.DEFAULT_NAME}\""
         }
         require("://" !in basePath) { "group: basePath must be a path, not a full URL" }
-        return ApiGroup(name, basePath.trim('/'), headers.toMap(), headerProviders.toList(), retry, auth)
+        return ApiGroup(
+            name,
+            basePath.trim('/'),
+            headers.toMap(),
+            headerProviders.toList(),
+            retry,
+            auth,
+            finishBeforeLogout,
+        )
     }
 }
 
@@ -29,6 +39,7 @@ internal class ApiGroup(
     val headerProviders: List<HeaderProvider> = emptyList(),
     val retry: RetryPolicy? = null,
     val auth: Boolean = true,
+    val finishBeforeLogout: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_NAME = "default"

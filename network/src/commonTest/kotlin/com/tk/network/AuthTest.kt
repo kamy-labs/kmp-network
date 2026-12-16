@@ -12,9 +12,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 private const val REFRESH = "/api/auth/refresh"
@@ -231,6 +234,47 @@ class AuthTest {
         assertEquals(ApiError.SessionExpired, client().refreshToken().error())
         assertEquals(ApiError.SessionExpired, withoutStore.refreshToken().error())
         assertEquals(0, refreshCalls().size)
+    }
+
+    @Test
+    fun onlyTheClientOfTheBlockCanCallDuringALogout() = runTest {
+        val client = client().group("g")
+
+        client.afterPendingCalls { logoutClient ->
+            assertEquals(ApiError.SessionExpired, client.get<Unit>("/x").error())
+            assertEquals(ApiResult.Success(Unit, 200), logoutClient.get<Unit>("/logout"))
+        }
+
+        assertEquals(ApiResult.Success(Unit, 200), client.get<Unit>("/x"))
+        assertEquals(0, expiredEvents)
+    }
+
+    @Test
+    fun importantCallFinishesItsRefreshBeforeTheLogout() = runTest {
+        // The refresh runs on a real thread, so the time limit must use the real clock too.
+        withContext(Dispatchers.Default) {
+            val client = client()
+            val order = async(start = CoroutineStart.UNDISPATCHED) {
+                client.post<Unit, Map<String, String>>("/orders", emptyMap(), CallOptions(finishBeforeLogout = true))
+            }
+
+            client.afterPendingCalls {
+                assertEquals(listOf<String?>("Bearer old", "Bearer new"), sentTokens())
+                store.tokens = null
+            }
+
+            assertEquals(ApiResult.Success(Unit, 200), order.await())
+        }
+    }
+
+    @Test
+    fun withoutATokenStoreThereIsNothingToWaitFor() = runTest {
+        val client = client {
+            tokenStore = null
+            tokenRefresher = null
+        }
+
+        assertEquals("done", client.afterPendingCalls { "done" })
     }
 
     @Test

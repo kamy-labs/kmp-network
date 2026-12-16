@@ -12,4 +12,6 @@ public data class CallOptions(
     val skipHeaders: Set<String> = emptySet(),
     /** Whether to send the access token. Null uses the group's setting. */
     val auth: Boolean? = null,
+    /** Whether a logout waits for this call, for example an order. Null uses the group's setting. */
+    val finishBeforeLogout: Boolean? = null,
 )
