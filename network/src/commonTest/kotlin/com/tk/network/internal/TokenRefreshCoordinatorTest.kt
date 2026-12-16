@@ -15,6 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -38,6 +39,8 @@ class TokenRefreshCoordinatorTest {
     private fun tokens(name: String, expiresInMs: Long = 900_000, generation: Long = 1) =
         TokenSnapshot(name, "refresh-$name", NOW + expiresInMs, generation)
 
+    private fun valid(name: String, generation: Long = 1) = TokenResult.Valid(name, generation)
+
     private val expired = tokens("old", expiresInMs = 0)
     private val rejection = ApiResult.Failure(ApiError.Http(401, "INVALID", null))
     private val sessionExpired = TokenResult.Failed(ApiError.SessionExpired)
@@ -56,7 +59,7 @@ class TokenRefreshCoordinatorTest {
 
     @Test
     fun validTokenIsUsedWithoutRefresh() = runTest {
-        assertEquals(TokenResult.Valid("a"), coordinator(FakeStore(tokens("a"))).validToken())
+        assertEquals(valid("a"), coordinator(FakeStore(tokens("a"))).validToken())
         assertEquals(0, refreshes)
     }
 
@@ -70,7 +73,7 @@ class TokenRefreshCoordinatorTest {
     fun tokenCloseToExpiryIsRefreshedFirst() = runTest {
         val store = FakeStore(tokens("old", expiresInMs = 59_000))
 
-        assertEquals(TokenResult.Valid("new"), coordinator(store).validToken())
+        assertEquals(valid("new"), coordinator(store).validToken())
         assertEquals("refresh-new", store.tokens?.refreshToken)
     }
 
@@ -83,7 +86,7 @@ class TokenRefreshCoordinatorTest {
 
         val results = List(20) { async { coordinator.validToken() } }.awaitAll()
 
-        assertEquals(setOf<TokenResult>(TokenResult.Valid("new")), results.toSet())
+        assertEquals(setOf<TokenResult>(valid("new")), results.toSet())
         assertEquals(1, refreshes)
     }
 
@@ -91,8 +94,8 @@ class TokenRefreshCoordinatorTest {
     fun rejectedTokenIsRefreshedOnlyIfItIsStillTheCurrentOne() = runTest {
         val coordinator = coordinator(FakeStore(tokens("old")))
 
-        assertEquals(TokenResult.Valid("new"), coordinator.validToken(rejected = "old"))
-        assertEquals(TokenResult.Valid("new"), coordinator.validToken(rejected = "old"))
+        assertEquals(valid("new"), coordinator.validToken(rejected = "old"))
+        assertEquals(valid("new"), coordinator.validToken(rejected = "old"))
         assertEquals(1, refreshes)
     }
 
@@ -105,7 +108,7 @@ class TokenRefreshCoordinatorTest {
         launch { coordinator.validToken(rejected = "old") }
         runCurrent()
 
-        assertEquals(TokenResult.Valid("new"), coordinator.validToken())
+        assertEquals(valid("new"), coordinator.validToken())
         assertEquals(1, refreshes)
     }
 
@@ -144,7 +147,7 @@ class TokenRefreshCoordinatorTest {
 
         assertIs<ApiError.Network>(assertIs<TokenResult.Failed>(coordinator.validToken()).error)
         assertEquals(expired, store.tokens)
-        assertEquals(TokenResult.Valid("new"), coordinator.validToken())
+        assertEquals(valid("new"), coordinator.validToken())
     }
 
     @Test
@@ -159,7 +162,7 @@ class TokenRefreshCoordinatorTest {
 
         first.cancel()
 
-        assertEquals(TokenResult.Valid("new"), second.await())
+        assertEquals(valid("new"), second.await())
         assertEquals(1, refreshes)
     }
 
@@ -188,8 +191,49 @@ class TokenRefreshCoordinatorTest {
         store.tokens = tokens("other user", generation = 2)
         answer.complete(rejection)
 
-        assertEquals(TokenResult.Valid("other user"), call.await())
+        assertEquals(sessionExpired, call.await())
+        assertEquals("other user", store.tokens?.accessToken)
         assertEquals(0, expiredEvents)
+    }
+
+    @Test
+    fun lateRefreshDoesNotReplaceANewerLogin() = runTest {
+        val store = FakeStore(expired)
+        val answer = CompletableDeferred<ApiResult<TokenSnapshot>>()
+        val call = coordinator(store) { answer.await() }.let { async { it.validToken() } }
+        runCurrent()
+
+        store.tokens = tokens("other user", generation = 2)
+        answer.complete(ApiResult.Success(tokens("new"), 200))
+
+        assertEquals(sessionExpired, call.await())
+        assertEquals("other user", store.tokens?.accessToken)
+        assertEquals(0, expiredEvents)
+    }
+
+    @Test
+    fun callOfAnEarlierSessionGetsNoToken() = runTest {
+        val store = FakeStore(tokens("other user", generation = 2))
+        val coordinator = coordinator(store)
+
+        assertEquals(sessionExpired, coordinator.validToken(generation = 1, rejected = "old"))
+        store.tokens = null
+        assertEquals(sessionExpired, coordinator.validToken(generation = 1, rejected = "old"))
+        assertEquals(0, refreshes)
+        assertEquals(0, expiredEvents)
+    }
+
+    @Test
+    fun newSessionDoesNotWaitForTheOldRefresh() = runTest {
+        val store = FakeStore(expired)
+        val coordinator = coordinator(store) {
+            if (it.generation == 1L) awaitCancellation() else ApiResult.Success(tokens("newer"), 200)
+        }
+        launch { coordinator.validToken() }.also { runCurrent() }.cancel()
+
+        store.tokens = tokens("other user", generation = 2)
+        assertEquals(valid("other user", generation = 2), coordinator.validToken())
+        assertEquals(valid("newer", generation = 2), coordinator.validToken(generation = 2, rejected = "other user"))
     }
 
     @Test
