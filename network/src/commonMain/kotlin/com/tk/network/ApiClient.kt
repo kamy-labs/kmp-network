@@ -6,6 +6,7 @@ import com.tk.network.internal.nextDelayMs
 import com.tk.network.internal.parseHttpError
 import com.tk.network.internal.withAttempts
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.request
@@ -72,7 +73,9 @@ public class ApiClient internal constructor(
         val retryPolicy = options.retry ?: config.retryPolicy
         var attempt = 1
         while (true) {
-            val response = send(method, path, query, jsonBody)
+            val retryPolicy = options.retry ?: config.retryPolicy
+            val timeoutMs = options.requestTimeoutMs ?: config.requestTimeoutMs     // ← add
+            val response = send(method, path, query, jsonBody, timeoutMs)       // ← timeoutMs added
             val error = response.error ?: return decode(response, responseType, attempt)
             val delayMs = retryPolicy.nextDelayMs(error, attempt, response.retryAfterMs)
                 ?: return ApiResult.Failure(error.withAttempts(attempt))
@@ -87,9 +90,15 @@ public class ApiClient internal constructor(
         path: String,
         query: Map<String, Any?>,
         jsonBody: String?,
+        timeoutMs: Long,                                                        // ← add
     ): RawResponse = try {
         val response = httpClient.request("${config.baseUrl}/${path.trimStart('/')}") {
             this.method = HttpMethod(method)
+            timeout {                                                           // ← add this block
+                requestTimeoutMillis = timeoutMs
+                connectTimeoutMillis = timeoutMs
+                socketTimeoutMillis = timeoutMs
+            }
             query.forEach { (name, value) -> parameter(name, value) }
             config.defaultHeaders.forEach { (name, value) -> header(name, value) }
             if (jsonBody != null) setBody(TextContent(jsonBody, ContentType.Application.Json))

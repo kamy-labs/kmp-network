@@ -3,6 +3,7 @@ package com.tk.network.internal
 import com.tk.network.NetworkConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logger
 import io.ktor.client.plugins.logging.Logging
@@ -16,6 +17,7 @@ internal fun createHttpClient(
     config: NetworkConfig,
     engine: HttpClientEngine = platformEngine(),
 ): HttpClient = HttpClient(engine) {
+    install(HttpTimeout) // the limits are set on each request, in ApiClient     ← add
     if (config.enableLogging) {
         install(Logging) {
             logger = Logger.SIMPLE

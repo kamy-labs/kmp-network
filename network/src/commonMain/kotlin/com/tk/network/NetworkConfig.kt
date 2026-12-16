@@ -5,6 +5,7 @@ public class NetworkConfig internal constructor(
     public val defaultHeaders: Map<String, String>,
     public val enableLogging: Boolean,
     public val retryPolicy: RetryPolicy,
+    public val requestTimeoutMs: Long,
 )
 
 public class NetworkConfigBuilder internal constructor() {
@@ -16,6 +17,8 @@ public class NetworkConfigBuilder internal constructor() {
     public var enableLogging: Boolean = false
     /** Used by every call that has no retry policy of its own. */
     public var retryPolicy: RetryPolicy = RetryPolicy(maxRetries = 2)
+    /** Time limit for each try, from connecting to reading the whole response. */
+    public var requestTimeoutMs: Long = 15_000
 
     internal fun build(): NetworkConfig {
         require(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) {
@@ -26,10 +29,13 @@ public class NetworkConfigBuilder internal constructor() {
         }) {
             "networkConfig: Authorization can't be set in defaultHeaders"
         }
+        require(requestTimeoutMs > 0) { "networkConfig: requestTimeoutMs must be more than 0" }
         return NetworkConfig(
             baseUrl.trimEnd('/'),
             defaultHeaders.toMap(),
-            enableLogging, retryPolicy
+            enableLogging,
+            retryPolicy,
+            requestTimeoutMs,
         )
     }
 }
