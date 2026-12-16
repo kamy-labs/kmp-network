@@ -1,5 +1,6 @@
 package com.tk.network
 
+import com.tk.network.internal.buildHeaders
 import com.tk.network.internal.createHttpClient
 import com.tk.network.internal.networkJson
 import com.tk.network.internal.nextDelayMs
@@ -27,8 +28,16 @@ import kotlinx.serialization.serializer
 public class ApiClient internal constructor(
     private val config: NetworkConfig,
     private val httpClient: HttpClient,
+    private val group: ApiGroup = ApiGroup.Default,
 ) {
     public constructor(config: NetworkConfig) : this(config, createHttpClient(config))
+
+    /**
+     * A view of this client for one set of APIs, with its own path, headers and retries.
+     * It shares the connections and global settings. Groups don't nest.
+     */
+    public fun group(name: String, block: ApiGroupConfig.() -> Unit = {}): ApiClient =
+        ApiClient(config, httpClient, ApiGroupConfig().apply(block).build(name))
 
     /** Null values in [query] are left out. Use `T = Unit` to ignore the response body. */
     public suspend inline fun <reified T> get(
@@ -70,12 +79,13 @@ public class ApiClient internal constructor(
             return ApiResult.Failure(ApiError.Serialization(e))
         }
 
-        val retryPolicy = options.retry ?: config.retryPolicy
+        val retryPolicy = options.retry
+            ?: group.retry
+            ?: config.retryRules.firstOrNull { it.scope.includes(group.name) }?.policy
+            ?: config.retryPolicy
         var attempt = 1
         while (true) {
-            val retryPolicy = options.retry ?: config.retryPolicy
-            val timeoutMs = options.requestTimeoutMs ?: config.requestTimeoutMs     // ← add
-            val response = send(method, path, query, jsonBody, timeoutMs)       // ← timeoutMs added
+            val response = send(method, path, query, jsonBody, options)
             val error = response.error ?: return decode(response, responseType, attempt)
             val delayMs = retryPolicy.nextDelayMs(error, attempt, response.retryAfterMs)
                 ?: return ApiResult.Failure(error.withAttempts(attempt))
@@ -90,17 +100,24 @@ public class ApiClient internal constructor(
         path: String,
         query: Map<String, Any?>,
         jsonBody: String?,
-        timeoutMs: Long,                                                        // ← add
+        options: CallOptions,
     ): RawResponse = try {
-        val response = httpClient.request("${config.baseUrl}/${path.trimStart('/')}") {
+        val url = listOf(config.baseUrl, group.basePath, path.trimStart('/'))
+            .filter { it.isNotEmpty() }
+            .joinToString("/")
+        val headers = buildHeaders(config, group, options)
+        val timeoutMs = options.requestTimeoutMs ?: config.requestTimeoutMs
+        val response = httpClient.request(url) {
             this.method = HttpMethod(method)
-            timeout {                                                           // ← add this block
+            // One limit for the whole try. The other two are set as well, because
+            // OkHttp would otherwise stop after its own 10-second defaults.
+            timeout {
                 requestTimeoutMillis = timeoutMs
                 connectTimeoutMillis = timeoutMs
                 socketTimeoutMillis = timeoutMs
             }
             query.forEach { (name, value) -> parameter(name, value) }
-            config.defaultHeaders.forEach { (name, value) -> header(name, value) }
+            headers.forEach { (name, value) -> header(name, value) }
             if (jsonBody != null) setBody(TextContent(jsonBody, ContentType.Application.Json))
         }
         val status = response.status.value

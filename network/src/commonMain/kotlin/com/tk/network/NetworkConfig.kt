@@ -6,6 +6,8 @@ public class NetworkConfig internal constructor(
     public val enableLogging: Boolean,
     public val retryPolicy: RetryPolicy,
     public val requestTimeoutMs: Long,
+    public val headerProviders: List<ScopedHeaderProvider>,
+    public val retryRules: List<ScopedRetryPolicy>,
 )
 
 public class NetworkConfigBuilder internal constructor() {
@@ -19,6 +21,10 @@ public class NetworkConfigBuilder internal constructor() {
     public var retryPolicy: RetryPolicy = RetryPolicy(maxRetries = 2)
     /** Time limit for each try, from connecting to reading the whole response. */
     public var requestTimeoutMs: Long = 15_000
+    /** Headers whose values can change, such as the language. */
+    public var headerProviders: List<ScopedHeaderProvider> = emptyList()
+    /** Retry policies for some API groups. The first match wins over [retryPolicy]. */
+    public var retryRules: List<ScopedRetryPolicy> = emptyList()
 
     internal fun build(): NetworkConfig {
         require(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) {
@@ -36,6 +42,8 @@ public class NetworkConfigBuilder internal constructor() {
             enableLogging,
             retryPolicy,
             requestTimeoutMs,
+            headerProviders.toList(),
+            retryRules.toList(),
         )
     }
 }
