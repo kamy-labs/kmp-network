@@ -10,4 +10,6 @@ public data class CallOptions(
     val headers: Map<String, String> = emptyMap(),
     /** Names of headers to leave out of this call. */
     val skipHeaders: Set<String> = emptySet(),
+    /** Whether to send the access token. Null uses the group's setting. */
+    val auth: Boolean? = null,
 )

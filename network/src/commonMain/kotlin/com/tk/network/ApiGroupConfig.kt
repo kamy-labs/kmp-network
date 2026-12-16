@@ -10,13 +10,15 @@ public class ApiGroupConfig internal constructor() {
     public var headerProviders: List<HeaderProvider> = emptyList()
     /** Null uses the matching retry rule, then the policy from [NetworkConfig]. */
     public var retry: RetryPolicy? = null
+    /** Whether calls send the access token. Turn off for public APIs such as login. */
+    public var auth: Boolean = true
 
     internal fun build(name: String): ApiGroup {
         require(name.isNotBlank() && name != ApiGroup.DEFAULT_NAME) {
             "group: the name can't be blank or \"${ApiGroup.DEFAULT_NAME}\""
         }
         require("://" !in basePath) { "group: basePath must be a path, not a full URL" }
-        return ApiGroup(name, basePath.trim('/'), headers.toMap(), headerProviders.toList(), retry)
+        return ApiGroup(name, basePath.trim('/'), headers.toMap(), headerProviders.toList(), retry, auth)
     }
 }
 
@@ -26,6 +28,7 @@ internal class ApiGroup(
     val headers: Map<String, String> = emptyMap(),
     val headerProviders: List<HeaderProvider> = emptyList(),
     val retry: RetryPolicy? = null,
+    val auth: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_NAME = "default"

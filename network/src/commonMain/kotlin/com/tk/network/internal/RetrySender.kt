@@ -12,11 +12,15 @@ internal class RetrySender(
     override suspend fun send(request: ApiRequest): ApiResponse {
         val policy = policyFor(request)
         var attempt = 1
+        var sent = 0 // more than attempt if a token was refreshed on the way
         // Ends at the first return: success, or an error that may not be retried (again).
         while (true) {
             val response = next.send(request)
-            val delayMs = response.error?.let { policy.nextDelayMs(it, attempt, response.retryAfterMs) }
-                ?: return response.withAttempts(attempt)
+            sent += response.attempts
+            val delayMs = response.error
+                ?.takeIf { response.canRetry }
+                ?.let { policy.nextDelayMs(it, attempt, response.retryAfterMs) }
+                ?: return response.withAttempts(sent)
             delay(delayMs)
             attempt++
         }

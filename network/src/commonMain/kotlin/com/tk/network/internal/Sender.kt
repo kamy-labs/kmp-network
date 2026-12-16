@@ -16,7 +16,15 @@ internal class ApiRequest(
     val jsonBody: String?,
     val group: ApiGroup,
     val options: CallOptions,
-)
+    /** Set by [AuthSender], sent by [HttpSender]. */
+    val accessToken: String? = null,
+) {
+    /** The session this call belongs to. Set by [AuthSender] on the first try and kept for the next ones. */
+    var generation: Long? = null
+
+    fun withAccessToken(token: String) =
+        ApiRequest(method, path, query, jsonBody, group, options, accessToken = token)
+}
 
 /** [error] is null when the server answered with a 2xx status. */
 internal class ApiResponse(
@@ -26,7 +34,9 @@ internal class ApiResponse(
     val retryAfterMs: Long? = null,
     /** Number of times the request was sent. */
     val attempts: Int = 1,
+    /** False when no valid token could be had: another try would repeat the refresh. */
+    val canRetry: Boolean = true,
 ) {
     fun withAttempts(attempts: Int) =
-        ApiResponse(status, text, error?.withAttempts(attempts), retryAfterMs, attempts)
+        ApiResponse(status, text, error?.withAttempts(attempts), retryAfterMs, attempts, canRetry)
 }

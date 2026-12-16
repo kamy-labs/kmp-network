@@ -1,8 +1,28 @@
 package com.tk.network.internal
 
+import com.tk.network.ApiClient
 import com.tk.network.NetworkConfig
 import io.ktor.client.HttpClient
+import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
-/** Puts the chain together: retry, then send. */
-internal fun createSender(config: NetworkConfig, httpClient: HttpClient): Sender =
-    RetrySender(HttpSender(config, httpClient), config)
+/** Puts the chain together: retry, then token, then send. */
+internal fun createSender(config: NetworkConfig, httpClient: HttpClient): Sender {
+    val http = HttpSender(config, httpClient)
+    val store = config.tokenStore
+    val refresher = config.tokenRefresher
+    if (store == null || refresher == null) return RetrySender(http, config)
+
+    val bareClient = ApiClient(http) // straight to the last link: no token, no retries
+    val tokens = TokenRefreshCoordinator(
+        store = store,
+        rules = config.authErrorRules,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        now = { Clock.System.now().toEpochMilliseconds() },
+        onSessionExpired = config.onSessionExpired,
+        refresh = { refresher.refresh(it, bareClient) },
+    )
+    return RetrySender(AuthSender(http, tokens, config.authErrorRules), config)
+}
