@@ -14,7 +14,7 @@ internal suspend fun buildHeaders(
 ): Map<String, String> {
     val headers = LinkedHashMap<String, Pair<String, String>>()
     fun add(source: Map<String, String>) {
-        source.forEach { (name, value) -> headers[name.lowercase()] = name to value }
+        source.forEach { [name, value] -> headers[name.lowercase()] = name to value }
     }
 
     add(config.defaultHeaders)

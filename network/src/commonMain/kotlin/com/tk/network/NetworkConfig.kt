@@ -8,6 +8,10 @@ public class NetworkConfig internal constructor(
     public val requestTimeoutMs: Long,
     public val headerProviders: List<ScopedHeaderProvider>,
     public val retryRules: List<ScopedRetryPolicy>,
+    public val tokenStore: TokenStore?,
+    public val tokenRefresher: TokenRefresher?,
+    public val authErrorRules: AuthErrorRules,
+    public val onSessionExpired: () -> Unit,
 )
 
 public class NetworkConfigBuilder internal constructor() {
@@ -25,6 +29,14 @@ public class NetworkConfigBuilder internal constructor() {
     public var headerProviders: List<ScopedHeaderProvider> = emptyList()
     /** Retry policies for some API groups. The first match wins over [retryPolicy]. */
     public var retryRules: List<ScopedRetryPolicy> = emptyList()
+    /** Where the tokens are kept. Null means no call sends a token. Set together with [tokenRefresher]. */
+    public var tokenStore: TokenStore? = null
+    /** How to get new tokens. Set together with [tokenStore]. */
+    public var tokenRefresher: TokenRefresher? = null
+    /** Which error responses mean that the token or the session has expired. */
+    public var authErrorRules: AuthErrorRules = AuthErrorRules()
+    /** Called once when the backend rejects the refresh. The tokens are already cleared. Must return quickly. */
+    public var onSessionExpired: () -> Unit = {}
 
     internal fun build(): NetworkConfig {
         require(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) {
@@ -36,6 +48,9 @@ public class NetworkConfigBuilder internal constructor() {
             "networkConfig: Authorization can't be set in defaultHeaders"
         }
         require(requestTimeoutMs > 0) { "networkConfig: requestTimeoutMs must be more than 0" }
+        require((tokenStore == null) == (tokenRefresher == null)) {
+            "networkConfig: set both tokenStore and tokenRefresher, or neither"
+        }
         return NetworkConfig(
             baseUrl.trimEnd('/'),
             defaultHeaders.toMap(),
@@ -44,6 +59,10 @@ public class NetworkConfigBuilder internal constructor() {
             requestTimeoutMs,
             headerProviders.toList(),
             retryRules.toList(),
+            tokenStore,
+            tokenRefresher,
+            authErrorRules,
+            onSessionExpired,
         )
     }
 }
