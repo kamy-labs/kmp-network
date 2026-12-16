@@ -203,6 +203,37 @@ class AuthTest {
     }
 
     @Test
+    fun refreshTokenReplacesATokenThatIsStillValid() = runTest {
+        assertEquals(ApiResult.Success(Unit, 200), client().group("g").refreshToken())
+
+        assertEquals("new", store.tokens?.accessToken)
+        assertEquals(1, refreshCalls().size)
+    }
+
+    @Test
+    fun refreshTokenReportsWhyItFailed() = runTest {
+        refresh = { respond("", HttpStatusCode.ServiceUnavailable) }
+        assertEquals(503, assertIs<ApiError.Http>(client().refreshToken().error()).status)
+
+        refresh = { respond("", HttpStatusCode.Unauthorized) }
+        assertEquals(ApiError.SessionExpired, client().refreshToken().error())
+        assertEquals(1, expiredEvents)
+    }
+
+    @Test
+    fun refreshTokenNeedsASession() = runTest {
+        store.tokens = null
+        val withoutStore = client {
+            tokenStore = null
+            tokenRefresher = null
+        }
+
+        assertEquals(ApiError.SessionExpired, client().refreshToken().error())
+        assertEquals(ApiError.SessionExpired, withoutStore.refreshToken().error())
+        assertEquals(0, refreshCalls().size)
+    }
+
+    @Test
     fun storeFailureIsReturned() = runTest {
         val broken = object : TokenStore {
             override suspend fun snapshot(): TokenSnapshot = error("can't read")
@@ -210,6 +241,7 @@ class AuthTest {
         }
 
         assertIs<ApiError.Network>(client { tokenStore = broken }.get<Unit>("/x").error())
+        assertIs<ApiError.Network>(client { tokenStore = broken }.refreshToken().error())
     }
 
     @Test

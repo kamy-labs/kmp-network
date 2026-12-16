@@ -8,12 +8,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
+/** The first link of the chain, and the coordinator if the config has a token store. */
+internal class SenderChain(val sender: Sender, val tokens: TokenRefreshCoordinator?)
+
 /** Puts the chain together: retry, then token, then send. */
-internal fun createSender(config: NetworkConfig, httpClient: HttpClient): Sender {
+internal fun createSenderChain(config: NetworkConfig, httpClient: HttpClient): SenderChain {
     val http = HttpSender(config, httpClient)
     val store = config.tokenStore
     val refresher = config.tokenRefresher
-    if (store == null || refresher == null) return RetrySender(http, config)
+    if (store == null || refresher == null) return SenderChain(RetrySender(http, config), tokens = null)
 
     val bareClient = ApiClient(http) // straight to the last link: no token, no retries
     val tokens = TokenRefreshCoordinator(
@@ -24,5 +27,5 @@ internal fun createSender(config: NetworkConfig, httpClient: HttpClient): Sender
         onSessionExpired = config.onSessionExpired,
         refresh = { refresher.refresh(it, bareClient) },
     )
-    return RetrySender(AuthSender(http, tokens, config.authErrorRules), config)
+    return SenderChain(RetrySender(AuthSender(http, tokens, config.authErrorRules), config), tokens)
 }

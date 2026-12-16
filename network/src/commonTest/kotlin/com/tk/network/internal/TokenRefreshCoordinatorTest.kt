@@ -151,6 +151,19 @@ class TokenRefreshCoordinatorTest {
     }
 
     @Test
+    fun refreshNowJoinsARunningRefresh() = runTest {
+        val coordinator = coordinator(FakeStore(expired)) {
+            delay(1_000)
+            ApiResult.Success(tokens("new"), 200)
+        }
+        launch { coordinator.validToken() }
+        runCurrent()
+
+        assertEquals(valid("new"), coordinator.refreshNow())
+        assertEquals(1, refreshes)
+    }
+
+    @Test
     fun cancellingOneCallKeepsTheRefreshRunning() = runTest {
         val coordinator = coordinator(FakeStore(expired)) {
             delay(1_000)

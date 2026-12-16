@@ -13,6 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.cancellation.CancellationException
 
 /** A token that expires sooner than this is refreshed before it is used. */
 private const val EXPIRY_MARGIN_MS = 60_000L
@@ -84,6 +85,17 @@ internal class TokenRefreshCoordinator(
         }
     } catch (e: Exception) {
         currentCoroutineContext().ensureActive()
+        TokenResult.Failed(ApiError.Network(e))
+    }
+
+    suspend fun refreshNow(): TokenResult = try {
+        when (val tokens = store.snapshot()) {
+            null -> TokenResult.SignedOut
+            else -> validToken(tokens.generation, rejected = tokens.accessToken)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) { // the token store can't be read
         TokenResult.Failed(ApiError.Network(e))
     }
 }
