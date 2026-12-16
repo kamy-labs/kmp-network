@@ -22,6 +22,12 @@ internal class ApiRequest(
     /** The session this call belongs to. Set by [AuthSender] on the first try and kept for the next ones. */
     var generation: Long? = null
 
+    /**
+     * True while a logout or link that this call is not part of is running. The call then gets no token,
+     * because a refresh could end the session. Set by [PendingCallsSender].
+     */
+    var isSessionChanging: () -> Boolean = { false }
+
     val needsToken: Boolean get() = options.auth ?: group.auth
     val finishBeforeLogout: Boolean get() = options.finishBeforeLogout ?: group.finishBeforeLogout
 

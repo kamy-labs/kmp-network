@@ -31,18 +31,27 @@ public class ApiClient internal constructor(
 
     /**
      * Gets new tokens now, even if the current one is still valid. Joins a refresh that is already running.
-     * Fails with [ApiError.SessionExpired] when signed out, or when the config has no token store.
+     * Fails with [ApiError.SessionExpired] when signed out, or when the config has no token store,
+     * and with [ApiError.SessionChanging] during [afterPendingCalls], except on the client passed to its block.
      */
-    public suspend fun refreshToken(): ApiResult<Unit> = when (val result = chain.tokens?.refreshNow()) {
-        is TokenResult.Valid -> ApiResult.Success(Unit, 200)
-        is TokenResult.Failed -> ApiResult.Failure(result.error)
-        TokenResult.SignedOut, null -> ApiResult.Failure(ApiError.SessionExpired)
+    public suspend fun refreshToken(): ApiResult<Unit> {
+        val result = chain.tokens?.refreshNow { chain.pendingCalls?.refusesNewCalls == true }
+        return when (result) {
+            is TokenResult.Valid -> ApiResult.Success(Unit, 200)
+            is TokenResult.Failed -> ApiResult.Failure(result.error)
+            TokenResult.SignedOut, null -> ApiResult.Failure(ApiError.SessionExpired)
+        }
     }
 
     /**
      * For logout, account deletion and link: refuses new calls that need a token, waits up to [timeoutMs]
      * for the running ones marked `finishBeforeLogout`, then runs [block].
-     * Until [block] is done, only calls made with the client passed to it are let through.
+     * Until [block] is done, only calls made with the client passed to it are let through. Other calls fail
+     * with [ApiError.SessionChanging], also running ones that need another try or a new token.
+     *
+     * A token refresh that is already running is finished first, even if that takes longer than [timeoutMs].
+     * Blocks run one after another, so read the tokens inside [block]: an earlier one may have changed them.
+     * Inside [block], don't call this again on another client: it would wait for itself and never return.
      */
     public suspend fun <T> afterPendingCalls(timeoutMs: Long = 10_000, block: suspend (ApiClient) -> T): T {
         val pendingCalls = chain.pendingCalls ?: return block(this)

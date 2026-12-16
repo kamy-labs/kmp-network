@@ -31,7 +31,7 @@ internal class AuthSender(
     }
 
     private suspend fun validToken(request: ApiRequest, rejected: String? = null): TokenResult = try {
-        tokens.validToken(request.generation, rejected).also {
+        tokens.validToken(request.generation, rejected, request.isSessionChanging).also {
             if (it is TokenResult.Valid) request.generation = it.generation
         }
     } catch (e: CancellationException) {

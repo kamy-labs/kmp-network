@@ -26,7 +26,7 @@ internal fun ApiError.retryReason(): RetryReason? = when (this) {
             -> RetryReason.TIMEOUT
         else -> RetryReason.NETWORK
     }
-    is ApiError.Serialization, ApiError.SessionExpired -> null
+    is ApiError.Serialization, ApiError.SessionExpired, ApiError.SessionChanging -> null
 }
 
 /** How long to wait before the next try, or null to stop. [attempt] is the number of tries made so far. */
@@ -47,5 +47,5 @@ internal fun ApiError.withAttempts(attempts: Int): ApiError = when (this) {
     is ApiError.Http -> copy(attempts = attempts)
     is ApiError.Network -> copy(attempts = attempts)
     is ApiError.Serialization -> copy(attempts = attempts)
-    ApiError.SessionExpired -> this
+    ApiError.SessionExpired, ApiError.SessionChanging -> this
 }

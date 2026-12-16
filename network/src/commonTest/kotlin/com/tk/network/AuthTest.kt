@@ -12,12 +12,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 
 private const val REFRESH = "/api/auth/refresh"
@@ -43,7 +45,7 @@ class AuthTest {
     private var api: MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = {
         if (it.headers["Authorization"] == "Bearer new") respond("") else respond("", HttpStatusCode.Unauthorized)
     }
-    private var refresh: MockRequestHandleScope.() -> HttpResponseData = {
+    private var refresh: suspend MockRequestHandleScope.() -> HttpResponseData = {
         respond("""{"accessToken":"new","refreshToken":"refresh-new"}""")
     }
     private val engine = MockEngine { if (it.url.encodedPath == REFRESH) refresh() else api(it) }
@@ -241,7 +243,7 @@ class AuthTest {
         val client = client().group("g")
 
         client.afterPendingCalls { logoutClient ->
-            assertEquals(ApiError.SessionExpired, client.get<Unit>("/x").error())
+            assertEquals(ApiError.SessionChanging, client.get<Unit>("/x").error())
             assertEquals(ApiResult.Success(Unit, 200), logoutClient.get<Unit>("/logout"))
         }
 
@@ -265,6 +267,80 @@ class AuthTest {
 
             assertEquals(ApiResult.Success(Unit, 200), order.await())
         }
+    }
+
+    @Test
+    fun aCallThatWaitsForItsRetryCannotEndTheSessionDuringALink() = runTest {
+        val client = client { retryPolicy = RetryPolicy(maxRetries = 1) }
+        api = { respond("", HttpStatusCode.ServiceUnavailable) }
+        val call = async(start = CoroutineStart.UNDISPATCHED) { client.get<Unit>("/x") }
+        while (engine.responseHistory.isEmpty()) yield()
+
+        client.afterPendingCalls {
+            // The server has revoked the old tokens; the new ones are not saved yet.
+            api = { respond("", HttpStatusCode.Unauthorized) }
+            refresh = { respond("", HttpStatusCode.Unauthorized) }
+            assertEquals(ApiError.SessionChanging, call.await().error())
+        }
+
+        assertEquals("old", store.tokens?.accessToken)
+        assertEquals(0, refreshCalls().size)
+        assertEquals(0, expiredEvents)
+    }
+
+    @Test
+    fun aCallRejectedDuringALinkDoesNotRefresh() = runTest {
+        val linkStarted = CompletableDeferred<Unit>()
+        val client = client {
+            headerProviders = listOf(ScopedHeaderProvider(provider = {
+                linkStarted.await()
+                emptyMap()
+            }))
+        }
+        val call = async(start = CoroutineStart.UNDISPATCHED) { client.get<Unit>("/x") }
+
+        client.afterPendingCalls {
+            linkStarted.complete(Unit)
+            assertEquals(ApiError.SessionChanging, call.await().error())
+        }
+
+        assertEquals(listOf<String?>("Bearer old"), sentTokens())
+        assertEquals(0, refreshCalls().size)
+    }
+
+    @Test
+    fun aLinkStartsOnlyAfterARunningRefreshIsDone() = runTest {
+        val refreshStarted = CompletableDeferred<Unit>()
+        val serverAnswers = CompletableDeferred<Unit>()
+        refresh = {
+            refreshStarted.complete(Unit)
+            serverAnswers.await()
+            respond("""{"accessToken":"new","refreshToken":"refresh-new"}""")
+        }
+        val client = client()
+        val call = async { client.get<Unit>("/x") }
+        refreshStarted.await()
+
+        val tokenInBlock = async(start = CoroutineStart.UNDISPATCHED) {
+            client.afterPendingCalls { store.tokens?.accessToken }
+        }
+        serverAnswers.complete(Unit)
+
+        assertEquals("new", tokenInBlock.await())
+        call.await()
+    }
+
+    @Test
+    fun onlyTheClientOfTheBlockCanRefreshDuringALogout() = runTest {
+        val client = client()
+
+        client.afterPendingCalls { logoutClient ->
+            assertEquals(ApiError.SessionChanging, client.refreshToken().error())
+            assertEquals(0, refreshCalls().size)
+            assertEquals(ApiResult.Success(Unit, 200), logoutClient.refreshToken())
+        }
+
+        assertEquals(ApiResult.Success(Unit, 200), client.refreshToken())
     }
 
     @Test

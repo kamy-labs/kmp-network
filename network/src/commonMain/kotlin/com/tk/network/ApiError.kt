@@ -24,8 +24,19 @@ public sealed interface ApiError {
         override val attempts: Int = 1,
     ) : ApiError
 
-    /** The token refresh was rejected; the user must sign in again. */
+    /**
+     * The session this call belonged to is over, or there is none. A new session may already have started,
+     * so use [NetworkConfigBuilder.onSessionExpired], not this error, to show the login screen.
+     */
     public data object SessionExpired : ApiError {
+        override val attempts: Int = 1
+    }
+
+    /**
+     * Stopped because a logout, account deletion or link is running (see [ApiClient.afterPendingCalls]).
+     * The user may still be signed in. The call can be made again when that is done.
+     */
+    public data object SessionChanging : ApiError {
         override val attempts: Int = 1
     }
 }

@@ -80,8 +80,8 @@ class PendingCallsSenderTest {
         val logout = launch { sender.afterPendingCalls(10_000) { delay(1_000) } }
         runCurrent()
 
-        assertEquals(ApiError.SessionExpired, sender.send(request()).error)
-        assertEquals(ApiError.SessionExpired, sender.send(important).error)
+        assertEquals(ApiError.SessionChanging, sender.send(request()).error)
+        assertEquals(ApiError.SessionChanging, sender.send(important).error)
         assertNull(sender.send(request(CallOptions(auth = false))).error)
 
         logout.join()
@@ -113,8 +113,26 @@ class PendingCallsSenderTest {
         val long = launch { sender.afterPendingCalls(10_000) { delay(5_000) } }
         sender.afterPendingCalls(10_000) { delay(1_000) }
 
-        assertEquals(ApiError.SessionExpired, sender.send(request()).error)
+        assertEquals(ApiError.SessionChanging, sender.send(request()).error)
         long.join()
         assertNull(sender.send(request()).error)
+    }
+
+    @Test
+    fun overlappingBlocksRunOneAfterAnother() = runTest {
+        val steps = mutableListOf<String>()
+        val link = launch {
+            sender.afterPendingCalls(10_000) {
+                steps += "link starts"
+                delay(1_000)
+                steps += "link ends"
+            }
+        }
+        runCurrent()
+
+        sender.afterPendingCalls(10_000) { steps += "logout" }
+
+        link.join()
+        assertEquals(listOf("link starts", "link ends", "logout"), steps)
     }
 }

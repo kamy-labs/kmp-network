@@ -31,6 +31,9 @@ internal fun createSenderChain(config: NetworkConfig, httpClient: HttpClient): S
         onSessionExpired = config.onSessionExpired,
         refresh = { refresher.refresh(it, bareClient) },
     )
-    val pendingCalls = PendingCallsSender(RetrySender(AuthSender(http, tokens, config.authErrorRules), config))
+    val pendingCalls = PendingCallsSender(
+        awaitRunningRefresh = tokens::awaitRunningRefresh,
+        next = RetrySender(AuthSender(http, tokens, config.authErrorRules), config),
+    )
     return SenderChain(pendingCalls, tokens, pendingCalls)
 }

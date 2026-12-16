@@ -42,9 +42,16 @@ internal class TokenRefreshCoordinator(
      * Waits for a usable token. A call passes the [generation] of its first token when it asks again.
      * If that session is over, the answer is [ApiError.SessionExpired], never a token of another session.
      * [rejected] is a token the server has just refused.
+     * While [isSessionChanging] is true, the answer is [ApiError.SessionChanging] and no refresh is started.
      */
-    suspend fun validToken(generation: Long? = null, rejected: String? = null): TokenResult {
+    suspend fun validToken(
+        generation: Long? = null,
+        rejected: String? = null,
+        isSessionChanging: () -> Boolean = { false },
+    ): TokenResult {
         val refresh = mutex.withLock {
+            // Checked under the lock, so that awaitRunningRefresh can't miss a refresh that is about to start.
+            if (isSessionChanging()) return TokenResult.Failed(ApiError.SessionChanging)
             // Look for a running refresh before reading the store. The other way round, a refresh
             // finishing in between would leave us with the old, already used refresh token.
             val active = running?.takeIf { it.result.isActive }
@@ -88,10 +95,15 @@ internal class TokenRefreshCoordinator(
         TokenResult.Failed(ApiError.Network(e))
     }
 
-    suspend fun refreshNow(): TokenResult = try {
+    /** Waits until no refresh is running, whatever its result. */
+    suspend fun awaitRunningRefresh() {
+        mutex.withLock { running }?.result?.join()
+    }
+
+    suspend fun refreshNow(isSessionChanging: () -> Boolean = { false }): TokenResult = try {
         when (val tokens = store.snapshot()) {
             null -> TokenResult.SignedOut
-            else -> validToken(tokens.generation, rejected = tokens.accessToken)
+            else -> validToken(tokens.generation, rejected = tokens.accessToken, isSessionChanging)
         }
     } catch (e: CancellationException) {
         throw e
