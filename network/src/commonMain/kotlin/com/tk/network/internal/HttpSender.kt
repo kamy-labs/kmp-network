@@ -38,6 +38,7 @@ internal class HttpSender(
             }
             request.query.forEach { [name, value] -> parameter(name, value) }
             headers.forEach { [name, value] -> header(name, value) }
+            request.accessToken?.let { header(HttpHeaders.Authorization, "Bearer $it") }
             if (request.jsonBody != null) setBody(TextContent(request.jsonBody, ContentType.Application.Json))
         }
         val status = response.status.value
