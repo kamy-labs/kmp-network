@@ -129,7 +129,7 @@ All settings except `baseUrl` are optional.
 | `retryPolicy` | 2 retries | See [Retries](#retries) |
 | `retryRules` | none | Retry policies for some groups |
 | `requestTimeoutMs` | `15_000` | Time limit for each try |
-| `enableLogging` | `false` | Logs URLs and headers, never bodies. For debug builds only |
+| `enableLogging` | `false` | See [Network log](#network-log) |
 | `tokenStore`, `tokenRefresher` | none | See [Access tokens](#access-tokens) |
 | `authErrorRules` | every 401 | Which errors mean the token or session has expired |
 | `onSessionExpired` | nothing | Called when the server ends the session |
@@ -176,6 +176,43 @@ suspend fun pay(order: NewUser) =
 
 `CallOptions` can also change the timeout, headers and token use of a single call. It wins over the group, and the
 group wins over `networkConfig`.
+
+## Network log
+
+Set `enableLogging = true` to print every call: its URL, method, status and headers.
+
+| Running on | Where to look | Filter |
+|---|---|---|
+| iPhone, started from Xcode | The Xcode console (⇧⌘C) | `HttpClient` |
+| Android | Logcat | `tag:System.out` |
+
+Request and response bodies are never printed. Header values that could be private, such as keys and tokens, are hidden.
+URLs are printed in full, so don't put private values in them.
+
+Turn it on in debug builds only. `commonMain`:
+
+```kotlin
+fun createApi(isDebug: Boolean) = ApiClient(
+    networkConfig {
+        baseUrl = "https://api.example.com"
+        enableLogging = isDebug
+    },
+)
+```
+
+`androidMain`:
+
+```kotlin
+fun isDebugBuild(context: Context): Boolean =
+    context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+```
+
+`iosMain`:
+
+```kotlin
+@OptIn(ExperimentalNativeApi::class)
+fun isDebugBuild(): Boolean = Platform.isDebugBinary
+```
 
 ## Access tokens
 
