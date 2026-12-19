@@ -62,6 +62,13 @@ class HeadersAndGroupsTest {
     }
 
     @Test
+    fun ownAcceptHeaderReplacesTheOneFromKtor() = runTest {
+        client(ok) { defaultHeaders = mapOf("Accept" to "application/json") }.get<Unit>("/x")
+
+        assertEquals(listOf("application/json"), ok.requestHistory.last().headers.getAll("Accept"))
+    }
+
+    @Test
     fun skipHeadersRemovesAHeaderForOneCall() = runTest {
         val client = client(ok) { defaultHeaders = mapOf("X-Platform" to "test") }
 

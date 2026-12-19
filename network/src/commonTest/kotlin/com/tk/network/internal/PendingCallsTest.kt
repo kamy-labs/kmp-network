@@ -18,111 +18,116 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalCoroutinesApi::class) // currentTime, runCurrent
-class PendingCallsSenderTest {
+class PendingCallsTest {
     private var callMs = 3_000L
-    private val sender = PendingCallsSender {
-        delay(callMs)
-        ApiResponse(status = 200)
+    private val pendingCalls = PendingCalls()
+
+    /** The error, or null when the call went through. */
+    private suspend fun send(call: ApiCall): ApiError? = try {
+        pendingCalls.track(call) { delay(callMs) }
+        null
+    } catch (e: ApiErrorException) {
+        e.error
     }
 
     private fun request(options: CallOptions = CallOptions(), group: ApiGroup = ApiGroup.Default) =
-        ApiRequest("GET", "/x", emptyMap(), null, group, options)
+        ApiCall(group, options)
 
     private val important = request(CallOptions(finishBeforeLogout = true))
 
     @Test
     fun logoutWaitsForAnImportantCall() = runTest {
-        val call = async { sender.send(important) }
+        val call = async { send(important) }
         runCurrent()
 
-        sender.afterPendingCalls(10_000) { assertEquals(3_000, currentTime) }
+        pendingCalls.afterPendingCalls(10_000) { assertEquals(3_000, currentTime) }
 
-        assertEquals(200, call.await().status)
+        assertNull(call.await())
     }
 
     @Test
     fun aGroupCanBeImportantAndACallCanOptOut() = runTest {
         val group = ApiGroup("payments", finishBeforeLogout = true)
-        launch { sender.send(request(group = group)) }
+        launch { send(request(group = group)) }
         runCurrent()
-        sender.afterPendingCalls(10_000) { assertEquals(3_000, currentTime) }
+        pendingCalls.afterPendingCalls(10_000) { assertEquals(3_000, currentTime) }
 
-        launch { sender.send(request(CallOptions(finishBeforeLogout = false), group)) }
+        launch { send(request(CallOptions(finishBeforeLogout = false), group)) }
         runCurrent()
-        sender.afterPendingCalls(10_000) { assertEquals(3_000, currentTime) }
+        pendingCalls.afterPendingCalls(10_000) { assertEquals(3_000, currentTime) }
     }
 
     @Test
     fun logoutDoesNotWaitForANormalCall() = runTest {
-        val call = async { sender.send(request()) }
+        val call = async { send(request()) }
         runCurrent()
 
-        sender.afterPendingCalls(10_000) { assertEquals(0, currentTime) }
+        pendingCalls.afterPendingCalls(10_000) { assertEquals(0, currentTime) }
 
-        assertEquals(200, call.await().status)
+        assertNull(call.await())
     }
 
     @Test
     fun logoutStopsWaitingAtTheTimeLimitWithoutCancellingTheCall() = runTest {
         callMs = 60_000
-        val call = async { sender.send(important) }
+        val call = async { send(important) }
         runCurrent()
 
-        sender.afterPendingCalls(10_000) { assertEquals(10_000, currentTime) }
+        pendingCalls.afterPendingCalls(10_000) { assertEquals(10_000, currentTime) }
 
-        assertEquals(200, call.await().status)
+        assertNull(call.await())
     }
 
     @Test
     fun newCallsAreRefusedDuringALogoutUnlessTheyNeedNoToken() = runTest {
-        launch { sender.send(important) }
+        launch { send(important) }
         runCurrent()
-        val logout = launch { sender.afterPendingCalls(10_000) { delay(1_000) } }
+        val logout = launch { pendingCalls.afterPendingCalls(10_000) { delay(1_000) } }
         runCurrent()
 
-        assertEquals(ApiError.SessionChanging, sender.send(request()).error)
-        assertEquals(ApiError.SessionChanging, sender.send(important).error)
-        assertNull(sender.send(request(CallOptions(auth = false))).error)
+        assertEquals(ApiError.SessionChanging, send(request()))
+        assertEquals(ApiError.SessionChanging, send(important))
+        assertNull(send(request(CallOptions(auth = false))))
 
         logout.join()
-        assertNull(sender.send(request()).error)
+        assertNull(send(request()))
     }
 
     @Test
     fun callsAreAcceptedAgainAfterAFailedOrCancelledLogout() = runTest {
-        assertFailsWith<IllegalStateException> { sender.afterPendingCalls(10_000) { error("failed") } }
-        assertNull(sender.send(request()).error)
+        assertFailsWith<IllegalStateException> { pendingCalls.afterPendingCalls(10_000) { error("failed") } }
+        assertNull(send(request()))
 
-        val logout = launch { sender.afterPendingCalls(10_000) { awaitCancellation() } }
+        val logout = launch { pendingCalls.afterPendingCalls(10_000) { awaitCancellation() } }
         runCurrent()
         logout.cancelAndJoin()
-        assertNull(sender.send(request()).error)
+        assertNull(send(request()))
     }
 
     @Test
     fun aCancelledCallIsNotWaitedFor() = runTest {
-        val call = launch { sender.send(important) }
+        val call = launch { send(important) }
         runCurrent()
         call.cancelAndJoin()
 
-        sender.afterPendingCalls(10_000) { assertEquals(0, currentTime) }
+        pendingCalls.afterPendingCalls(10_000) { assertEquals(0, currentTime) }
     }
 
     @Test
     fun callsAreRefusedUntilTheLastOverlappingLogoutIsDone() = runTest {
-        val long = launch { sender.afterPendingCalls(10_000) { delay(5_000) } }
-        sender.afterPendingCalls(10_000) { delay(1_000) }
+        val long = launch { pendingCalls.afterPendingCalls(10_000) { delay(5_000) } }
+        pendingCalls.afterPendingCalls(10_000) { delay(1_000) }
 
-        assertEquals(ApiError.SessionChanging, sender.send(request()).error)
+        assertEquals(ApiError.SessionChanging, send(request()))
         long.join()
-        assertNull(sender.send(request()).error)
+        assertNull(send(request()))
     }
 
     @Test
     fun overlappingBlocksRunOneAfterAnother() = runTest {
         val steps = mutableListOf<String>()
         val link = launch {
-            sender.afterPendingCalls(10_000) {
+            pendingCalls.afterPendingCalls(10_000) {
                 steps += "link starts"
                 delay(1_000)
                 steps += "link ends"
@@ -130,7 +135,7 @@ class PendingCallsSenderTest {
         }
         runCurrent()
 
-        sender.afterPendingCalls(10_000) { steps += "logout" }
+        pendingCalls.afterPendingCalls(10_000) { steps += "logout" }
 
         link.join()
         assertEquals(listOf("link starts", "link ends", "logout"), steps)

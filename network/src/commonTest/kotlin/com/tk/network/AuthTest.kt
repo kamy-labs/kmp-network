@@ -7,6 +7,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -42,7 +44,7 @@ class AuthTest {
     private var expiredEvents = 0
 
     /** Accepts only the token "new". */
-    private var api: MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = {
+    private var api: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = {
         if (it.headers["Authorization"] == "Bearer new") respond("") else respond("", HttpStatusCode.Unauthorized)
     }
     private var refresh: suspend MockRequestHandleScope.() -> HttpResponseData = {
@@ -194,6 +196,34 @@ class AuthTest {
         assertEquals(listOf<String?>("Bearer old", "Bearer old"), sentTokens())
         assertEquals(0, refreshCalls().size)
         assertEquals(0, expiredEvents)
+    }
+
+    @Test
+    fun redirectToAnotherHostGetsNoToken() = runTest {
+        api = {
+            if (it.url.host == "api.test") {
+                respond("", HttpStatusCode.Found, headersOf("Location", "https://other.test/y"))
+            } else {
+                respond("")
+            }
+        }
+
+        assertEquals(ApiResult.Success(Unit, 200), client().get<Unit>("/x"))
+        assertEquals(listOf("api.test", "other.test"), engine.requestHistory.map { it.url.host })
+        assertEquals(listOf<String?>("Bearer old", null), sentTokens())
+    }
+
+    @Test
+    fun theSecondSendHasItsOwnTimeLimit() = runTest {
+        // Real clock: each send stays under the limit, both together don't.
+        withContext(Dispatchers.Default) {
+            api = {
+                delay(300)
+                if (it.headers["Authorization"] == "Bearer new") respond("") else respond("", HttpStatusCode.Unauthorized)
+            }
+
+            assertEquals(ApiResult.Success(Unit, 200), client { requestTimeoutMs = 500 }.get<Unit>("/x"))
+        }
     }
 
     @Test

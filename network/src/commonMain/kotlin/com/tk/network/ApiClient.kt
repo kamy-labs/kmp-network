@@ -1,33 +1,48 @@
 package com.tk.network
 
-import com.tk.network.internal.ApiRequest
-import com.tk.network.internal.ApiResponse
-import com.tk.network.internal.SenderChain
+import com.tk.network.internal.ApiCall
+import com.tk.network.internal.ApiCallKey
+import com.tk.network.internal.ApiErrorException
+import com.tk.network.internal.Route
 import com.tk.network.internal.TokenResult
 import com.tk.network.internal.createHttpClient
-import com.tk.network.internal.createSenderChain
+import com.tk.network.internal.httpError
 import com.tk.network.internal.networkJson
+import com.tk.network.internal.pendingCalls
+import com.tk.network.internal.retryPolicyFor
+import com.tk.network.internal.tokens
+import com.tk.network.internal.use
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.retry
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.parameter
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 import kotlinx.serialization.serializer
 
 /** Makes API calls. Create one per backend and keep it for the life of the app. */
 public class ApiClient internal constructor(
-    private val chain: SenderChain,
+    private val config: NetworkConfig,
+    private val httpClient: HttpClient,
     private val group: ApiGroup = ApiGroup.Default,
+    private val route: Route = Route.Normal,
 ) {
     public constructor(config: NetworkConfig) : this(config, createHttpClient(config))
-
-    internal constructor(config: NetworkConfig, httpClient: HttpClient) :
-            this(createSenderChain(config, httpClient))
 
     /**
      * A view of this client for one set of APIs, with its own path, headers and retries.
      * It shares the connections and global settings. Groups don't nest.
      */
     public fun group(name: String, block: ApiGroupConfig.() -> Unit = {}): ApiClient =
-        ApiClient(chain, ApiGroupConfig().apply(block).build(name))
+        ApiClient(config, httpClient, ApiGroupConfig().apply(block).build(name), route)
 
     /**
      * Gets new tokens now, even if the current one is still valid. Joins a refresh that is already running.
@@ -35,7 +50,9 @@ public class ApiClient internal constructor(
      * and with [ApiError.SessionChanging] during [afterPendingCalls], except on the client passed to its block.
      */
     public suspend fun refreshToken(): ApiResult<Unit> {
-        val result = chain.tokens?.refreshNow { chain.pendingCalls?.refusesNewCalls == true }
+        val result = httpClient.tokens?.takeIf { route != Route.Bare }?.refreshNow {
+            route == Route.Normal && httpClient.pendingCalls?.refusesNewCalls == true
+        }
         return when (result) {
             is TokenResult.Valid -> ApiResult.Success(Unit, 200)
             is TokenResult.Failed -> ApiResult.Failure(result.error)
@@ -54,8 +71,8 @@ public class ApiClient internal constructor(
      * Inside [block], don't call this again on another client: it would wait for itself and never return.
      */
     public suspend fun <T> afterPendingCalls(timeoutMs: Long = 10_000, block: suspend (ApiClient) -> T): T {
-        val pendingCalls = chain.pendingCalls ?: return block(this)
-        val letThrough = ApiClient(SenderChain(pendingCalls.next, chain.tokens), group)
+        val pendingCalls = httpClient.pendingCalls?.takeIf { route == Route.Normal } ?: return block(this)
+        val letThrough = ApiClient(config, httpClient, group, Route.InsideLogout)
         return pendingCalls.afterPendingCalls(timeoutMs) { block(letThrough) }
     }
 
@@ -99,18 +116,52 @@ public class ApiClient internal constructor(
             return ApiResult.Failure(ApiError.Serialization(e))
         }
 
-        val response = chain.sender.send(ApiRequest(method, path, query, jsonBody, group, options))
-        return response.error?.let { ApiResult.Failure(it) } ?: decode(response, responseType)
+        val call = ApiCall(group, options, route)
+        return try {
+            val response = httpClient.request(urlOf(path)) {
+                this.method = HttpMethod(method)
+                attributes.put(ApiCallKey, call)
+                retry { use(config.retryPolicyFor(call)) }
+                setTimeout(options.requestTimeoutMs ?: config.requestTimeoutMs)
+                query.forEach { [name, value] -> parameter(name, value) }
+                if (jsonBody != null) setBody(TextContent(jsonBody, ContentType.Application.Json))
+            }
+            val error = response.httpError()
+            if (error != null) {
+                ApiResult.Failure(error.copy(attempts = call.sent))
+            } else {
+                decode(response.bodyAsText(), response.status.value, responseType, call.sent)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiErrorException) { // stopped by one of our plugins
+            ApiResult.Failure(e.error)
+        } catch (e: Exception) {
+            ApiResult.Failure(ApiError.Network(e, attempts = call.sent.coerceAtLeast(1)))
+        }
+    }
+
+    private fun urlOf(path: String): String =
+        listOf(config.baseUrl, group.basePath, path.trimStart('/')).filter { it.isNotEmpty() }.joinToString("/")
+
+    /**
+     * One limit for the whole try. The other two are set as well, because
+     * OkHttp would otherwise stop after its own 10-second defaults.
+     */
+    private fun HttpRequestBuilder.setTimeout(timeoutMs: Long) = timeout {
+        requestTimeoutMillis = timeoutMs
+        connectTimeoutMillis = timeoutMs
+        socketTimeoutMillis = timeoutMs
     }
 
     @Suppress("UNCHECKED_CAST") // type is always typeOf<T>()
-    private fun <T> decode(response: ApiResponse, type: KType): ApiResult<T> {
-        if (type == typeOf<Unit>()) return ApiResult.Success(Unit as T, response.status)
+    private fun <T> decode(text: String, status: Int, type: KType, attempts: Int): ApiResult<T> {
+        if (type == typeOf<Unit>()) return ApiResult.Success(Unit as T, status)
         return try {
-            val data = networkJson.decodeFromString(networkJson.serializersModule.serializer(type), response.text)
-            ApiResult.Success(data as T, response.status)
+            val data = networkJson.decodeFromString(networkJson.serializersModule.serializer(type), text)
+            ApiResult.Success(data as T, status)
         } catch (e: IllegalArgumentException) { // includes SerializationException
-            ApiResult.Failure(ApiError.Serialization(e, response.attempts))
+            ApiResult.Failure(ApiError.Serialization(e, attempts))
         }
     }
 }
