@@ -2,7 +2,7 @@
 agp = "9.3.1"
 android-compileSdk = "37"
 android-compileSdkMinor = "1"
-android-minSdk = "26"
+android-minSdk = "24"
 kotlin = "2.5.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
