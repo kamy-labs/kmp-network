@@ -33,7 +33,7 @@ class TimeoutTest {
 
         val error = client(engine).get<Unit>("/x").error()
 
-        assertEquals(RetryReason.TIMEOUT, error.retryReason())
+        assertEquals(RetryReason.TIMEOUT, assertIs<ApiError.Network>(error).cause.retryReason())
         assertEquals(2, error.attempts)
         assertEquals(2, calls)
     }
